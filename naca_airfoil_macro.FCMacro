@@ -1,0 +1,75 @@
+"""
+FreeCAD macro — Draw a NACA 4-digit airfoil as a 3D solid
+--------------------------------------------------------------
+Step 5 of the F1 aerodynamics project.
+
+Reuses naca4_coordinates() from airfoil.py instead of re-deriving the
+shape, so the exact geometry you already calculated and plotted in
+Python is what gets drawn here. The 2D outline is extruded into a 3D wing segment.
+
+Run from FreeCAD's macro editor (Macro -> Macros -> Create, paste this
+in, then Execute / F6).
+"""
+
+import sys
+import FreeCAD as App
+import FreeCADGui as Gui
+import Part
+
+# --- Point FreeCAD at your project folder so it can import airfoil.py ---
+# If the import below fails, CHANGE THIS to the folder on your computer that contains airfoil.py, e.g.
+#   "/Users/yourname/Desktop/f1-aero-project"   (Mac)
+#   "C:/Users/yourname/Desktop/f1-aero-project" (Windows)
+PROJECT_FOLDER = "/path/to/f1-aero-project"
+
+# If FreeCAD tells the macro where its own file is, look in that folder first,
+# so this often works with no edit when the macro sits next to airfoil.py.
+# PROJECT_FOLDER above is the fallback.
+import os
+try:
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+except NameError:
+    pass
+sys.path.append(PROJECT_FOLDER)
+from airfoil import naca4_coordinates
+
+# --- Generate the same coordinates your calculator already plotted ---
+naca_code = "2412"
+chord_mm = 200  # real-world size of the model, in millimetres
+ux, uy, lx, ly = naca4_coordinates(naca_code, num_points=80)
+
+# FreeCAD works in 3D (x, y, z) -- scale to millimetres and set z = 0
+upper_pts = [App.Vector(x * chord_mm, y * chord_mm, 0) for x, y in zip(ux, uy)]
+lower_pts = [App.Vector(x * chord_mm, y * chord_mm, 0) for x, y in zip(lx, ly)]
+
+# Walk: trailing edge (upper) -> leading edge -> trailing edge (lower),
+# then close the loop back to the start. lower_pts[1:] skips the leading
+# edge point since upper and lower surfaces already share it.
+full_loop = list(reversed(upper_pts)) + lower_pts[1:]
+full_loop.append(full_loop[0])  # close the loop (small trailing-edge gap)
+
+# --- Build a smooth B-spline through the points and close it into a face ---
+doc = App.newDocument("NACA_" + naca_code)
+
+spline = Part.BSplineCurve()
+spline.interpolate(full_loop)
+
+wire = Part.Wire([spline.toShape()])
+face = Part.Face(wire)
+
+# The face above is flat (zero thickness) -- extrude it along Z to turn it
+# into a solid wing segment with real span-wise depth, instead of a paper-thin
+# cutout. span_mm is arbitrary; this is just a representative cross-section,
+# not a full tapered/twisted wing.
+span_mm = 300
+solid = face.extrude(App.Vector(0, 0, span_mm))
+
+obj = doc.addObject("Part::Feature", f"NACA_{naca_code}_airfoil")
+obj.Shape = solid
+doc.recompute()
+
+# Fit the 3D view to the new shape
+Gui.ActiveDocument.ActiveView.viewAxonometric()
+Gui.SendMsgToActiveView("ViewFit")
+
+print(f"Drew NACA {naca_code} airfoil, chord = {chord_mm} mm")
